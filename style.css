@@ -7,7 +7,7 @@ body { font: 14px/1.4 system-ui, sans-serif; }
   display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
 }
 /* ダブルタップでページが拡大されるのを防ぐ。拡大縮小は地図(Leaflet)だけ */
-#ui, #ui *, #lineBar, #lineBar *, #locate, #ciBtn, #mode, #sync, #recallBtn, #pinBtn, #recall, #recall *, #ciSheet, #ciSheet *, #mvBar, #mvBar *, #login, #login *, .leaflet-control, .leaflet-control * { touch-action: manipulation; }
+#ui, #ui *, #lineBar, #lineBar *, #locate, #ciBtn, #mode, #sync, #recallBtn, #homeBtn, #pinBtn, #recall, #recall *, #ciSheet, #ciSheet *, #mvBar, #mvBar *, #login, #login *, .leaflet-control, .leaflet-control * { touch-action: manipulation; }
 .fab, #panel button { -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
 #locate {
   position: absolute; z-index: 1000; left: calc(50% - 70px);   /* 画面中央のチェックイン (✅) の左 (右の ● と左右対称) */
@@ -86,6 +86,8 @@ body { font: 14px/1.4 system-ui, sans-serif; }
 /* この辺りの履歴: 🕘 (⚙ の下) を押してから地図をタップすると、その周りに来た日の一覧が下から出る */
 #recallBtn { font-size: 20px; }   /* ⚙ の下 (#ui の列に並ぶ) */
 #recallBtn.on { background: #ea580c; color: #fff; }
+/* 🏠: 🕘 の下。リンク (a) なので、ボタンと同じ丸に見えるよう整える */
+#homeBtn { display: block; font-size: 20px; text-align: center; text-decoration: none; }
 #recall {
   position: absolute; z-index: 1001; left: 10px; right: 10px; max-width: 420px;
   bottom: calc(134px + var(--lc-h, 0px) + env(safe-area-inset-bottom)); max-height: 38vh; overflow-y: auto; overscroll-behavior: contain;

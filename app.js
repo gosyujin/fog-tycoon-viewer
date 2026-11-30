@@ -1159,6 +1159,14 @@ $('ciSheet').onsubmit = (e) => {
   toast(`${name} にチェックインしました`);
   ciFlush(true);
 };
+// 🏠: 現在地から自宅への経路を Google Maps で開く。出発地は省く (ピンの経路リンクと同じく、Google Maps が端末の現在地を使う)。
+// 行き先の既定は「自宅」(Google Maps に登録した自宅のラベル)。この viewer は公開ページなので、自宅の住所・座標はコードに書かず、
+// 変えたいときは ⚙ の「🏠 の行き先」に入れて、この端末 (localStorage) にだけ置く
+const homeHref = () => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent($('homeDest').value.trim() || '自宅')}`;
+$('homeDest').value = LS.get('fog_home_dest') || '';
+$('homeBtn').href = homeHref();
+$('homeDest').onchange = () => { LS.set('fog_home_dest', $('homeDest').value.trim() || null); $('homeBtn').href = homeHref(); };
+
 // ---------- Dawarich との同期 ----------
 // Tailscale につながった Mac の同期サーバ (fog-tycoon の scripts/sync-server.mjs を tailscale serve で HTTPS 公開したもの) に依頼し、
 // Mac が Dawarich の最新データを Dropbox に書き出したら、読み直して最新の軌跡にする。URL はこの端末の localStorage だけに保存する。
@@ -1711,6 +1719,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
   $('live').hidden = false;
   $('mode').hidden = false;
   $('recallBtn').hidden = false;
+  $('homeBtn').hidden = false;
   $('pinBtn').hidden = false;
   $('ciBtn').hidden = false;
   $('sync').hidden = false;
