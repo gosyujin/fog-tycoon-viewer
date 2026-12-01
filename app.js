@@ -1160,12 +1160,34 @@ $('ciSheet').onsubmit = (e) => {
   ciFlush(true);
 };
 // 🏠: 現在地から自宅への経路を Google Maps で開く。出発地は省く (ピンの経路リンクと同じく、Google Maps が端末の現在地を使う)。
-// 行き先の既定は「自宅」(Google Maps に登録した自宅のラベル)。この viewer は公開ページなので、自宅の住所・座標はコードに書かず、
-// 変えたいときは ⚙ の「🏠 の行き先」に入れて、この端末 (localStorage) にだけ置く
-const homeHref = () => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent($('homeDest').value.trim() || '自宅')}`;
+// 行き先は ⚙ の「🏠 の行き先」(住所か「緯度,経度」)。この viewer は公開ページなので、自宅の位置はコードに書かず、この端末 (localStorage) にだけ置く。
+// 「自宅」という言葉を渡す案は、Google Maps が地名検索として扱い、別の店 (「自宅サロン」) に案内されたのでやめた。
+// 未設定で押したら、リンクを開かずに ⚙ の入力欄へ案内する
+const homeDest = () => $('homeDest').value.trim();
+const homeSync = () => { $('homeBtn').href = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(homeDest())}`; };
+const homeSave = () => { LS.set('fog_home_dest', homeDest() || null); homeSync(); };
 $('homeDest').value = LS.get('fog_home_dest') || '';
-$('homeBtn').href = homeHref();
-$('homeDest').onchange = () => { LS.set('fog_home_dest', $('homeDest').value.trim() || null); $('homeBtn').href = homeHref(); };
+homeSync();
+$('homeDest').onchange = homeSave;
+$('homeBtn').onclick = (e) => {
+  if (homeDest()) return;
+  e.preventDefault();
+  setPanel(true); $('homeDest').focus();
+  toast('🏠 の行き先が未設定です。自宅にいるときに ⚙ の「今いる場所を 🏠 にする」を押すか、住所を入れてください', 7000);
+};
+$('homeHere').onclick = () => {
+  if (!navigator.geolocation) { toast('この端末では現在地が使えません。住所を入れてください', 5000); return; }
+  toast('現在地を取得中…', 0);
+  navigator.geolocation.getCurrentPosition(
+    (p) => {
+      $('homeDest').value = `${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}`;
+      homeSave();
+      toast(`🏠 の行き先を今いる場所にしました (精度 ±${Math.round(p.coords.accuracy)}m)`, 5000);
+    },
+    () => toast('現在地を取得できません。住所を入れてください', 5000),
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+  );
+};
 
 // ---------- Dawarich との同期 ----------
 // Tailscale につながった Mac の同期サーバ (fog-tycoon の scripts/sync-server.mjs を tailscale serve で HTTPS 公開したもの) に依頼し、

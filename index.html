@@ -22,7 +22,7 @@
 <div id="ui" hidden>
   <button id="gear" class="fab" type="button" aria-label="設定" aria-expanded="false" aria-controls="panel">⚙</button>
   <button id="recallBtn" class="fab" type="button" aria-pressed="false" aria-label="この辺りの履歴 (押してから地図をタップ)" hidden>🕘</button>
-  <a id="homeBtn" class="fab" href="https://www.google.com/maps/dir/?api=1&amp;destination=%E8%87%AA%E5%AE%85" target="_blank" rel="noopener" aria-label="現在地から自宅への経路 (Google Maps)" hidden>🏠</a>
+  <a id="homeBtn" class="fab" href="https://www.google.com/maps/dir/?api=1&amp;destination=" target="_blank" rel="noopener" aria-label="現在地から自宅への経路 (Google Maps)" hidden>🏠</a>
   <div id="panel" hidden>
     <strong>Fog Tycoon</strong>
     <div id="stats">読み込み中…</div>
@@ -39,7 +39,8 @@
         <option value="7">直近7日</option>
       </select>
     </label>
-    <label>🏠 の行き先 <input id="homeDest" placeholder="自宅" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>🏠 の行き先 <input id="homeDest" placeholder="住所 または 緯度,経度" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <button id="homeHere" type="button">今いる場所を 🏠 にする</button>
     <label>同期先 <input type="url" id="syncurl" placeholder="https://mini.xxxx.ts.net" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <button id="syncFull" type="button">Dawarich と全件で同期</button>
     <button id="reload" type="button">再読み込み</button>
