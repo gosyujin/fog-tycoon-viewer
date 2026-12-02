@@ -25,7 +25,7 @@ const SHELL_WAIT_MS = 4000;
 const LINES = 'fog-lines-v1';
 const LINES_PATH = '/line-on-map/data/';
 const LINES_WAIT_MS = 3000, LINES_GIVEUP_MS = 30000;
-const SHELL_FILES = ['./', 'index.html', 'style.css', 'app.js', 'build-info.js', 'base-map.json', 'icons/favicon-48.png', 'icons/apple-touch-icon.png'];
+const SHELL_FILES = ['./', 'index.html', 'style.css', 'app.js', 'build-info.js', 'base-map.json', 'manifest.webmanifest', 'icons/favicon-48.png', 'icons/apple-touch-icon.png'];
 const CDN_FILES = [   // バージョン固定なので、保存したものをそのまま使う (index.html の URL と揃える)
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',

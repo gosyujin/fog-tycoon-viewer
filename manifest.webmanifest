@@ -1,0 +1,14 @@
+{
+  "name": "Fog Tycoon",
+  "short_name": "Fog Tycoon",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#bcd3e6",
+  "theme_color": "#0b0d12",
+  "icons": [
+    { "src": "icons/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icons/favicon-48.png", "sizes": "48x48", "type": "image/png" }
+  ]
+}
