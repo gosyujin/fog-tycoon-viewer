@@ -1038,7 +1038,7 @@ function ciLocate() {
   $('ciPos').textContent = '現在地を取得中…';
   if (!navigator.geolocation) { $('ciPos').textContent = 'この端末では現在地が使えません。「地図で指定」を使ってください'; return; }
   navigator.geolocation.getCurrentPosition(
-    (p) => ciSetPos(p.coords.latitude, p.coords.longitude, `現在地 (精度 ±${Math.round(p.coords.accuracy)}m)`),
+    (p) => { geoOk(); ciSetPos(p.coords.latitude, p.coords.longitude, `現在地 (精度 ±${Math.round(p.coords.accuracy)}m)`); },
     () => { $('ciPos').textContent = '現在地を取得できません。「地図で指定」を使ってください'; },
     { enableHighAccuracy: true, timeout: 10000, maximumAge: 20000 },
   );
@@ -1180,6 +1180,7 @@ $('homeHere').onclick = () => {
   toast('現在地を取得中…', 0);
   navigator.geolocation.getCurrentPosition(
     (p) => {
+      geoOk();
       $('homeDest').value = `${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}`;
       homeSave();
       toast(`🏠 の行き先を今いる場所にしました (精度 ±${Math.round(p.coords.accuracy)}m)`, 5000);
@@ -1449,6 +1450,19 @@ map.createPane('mePane', map.getPane('norotatePane') || map.getPane('mapPane')).
 const meIcon = L.divIcon({ className: 'me-dot', iconSize: [14, 14] });
 const me = L.layerGroup().addTo(map);
 let quietLocate = false;   // 起動時の自動取得は失敗してもパネルを開かない
+// 位置情報の許可の控え。iOS (WebKit) は許可を端末側に「最後に位置を求めてから24時間」だけ覚え、その間に2回許可するまでは毎回ダイアログを出す。
+// 位置を求めるたびに24時間が延びるので、覚えているはずの間 (geoKept) は起動時にも取得して延ばす。Permissions API は iOS では常に prompt を返すので、自前で数える。
+// n: 24時間を空けずに位置が取れたページ表示の回数 (WebKit が数えるのはページ表示ごとに1回)、t: 最後に取れた時刻
+const GEO_TTL_MS = 24 * 3600 * 1000, GEO_KEEP_MS = 23 * 3600 * 1000;   // KEEP: 切れる間際に起動してダイアログが出ないよう、1時間手前まで
+let geoCounted = false;
+const geoMemo = () => { try { const g = JSON.parse(LS.get('fog_geo')); return g && isFinite(g.t) && isFinite(g.n) ? g : null; } catch { return null; } };
+function geoOk() {
+  const g = geoMemo(), now = Date.now(), alive = g && now - g.t < GEO_TTL_MS;
+  LS.set('fog_geo', JSON.stringify({ t: now, n: geoCounted ? (g ? g.n : 1) : (alive ? g.n + 1 : 1) }));
+  geoCounted = true;
+}
+const geoDenied = () => LS.set('fog_geo', null);
+const geoKept = () => { const g = geoMemo(); return !!g && g.n >= 2 && Date.now() - g.t < GEO_KEEP_MS; };
 // 起動時の現在地合わせ: iOS は起動直後の1回取得が失敗しやすいので、連続測位 (watch) で最初の1点が取れるまで待つ。
 // 取れたら現在地へ寄せて止める。地図を動かしたら諦める。INITIAL_LOCATE_MS 待っても取れなければ諦めて、理由を左下に出す。
 const INITIAL_LOCATE_MS = 60000;
@@ -1489,6 +1503,7 @@ $('locate').onclick = () => {
   map.locate({ setView: true, maxZoom: 17, enableHighAccuracy: true, timeout: 15000 });
 };
 map.on('locationfound', (e) => {
+  geoOk();
   lastPos = e.latlng;
   if (initialLocating) { map.setView(e.latlng, e.accuracy > 500 ? 15 : 17); stopInitialLocate(); }   // 最初の1点で現在地へ
   if (watching) onLive(e);
@@ -1500,7 +1515,7 @@ map.on('locationfound', (e) => {
 });
 map.on('locationerror', async (e) => {
   if ((watching || compass) && e.code === 3) return;   // 追跡中のタイムアウトは次の測位を待つだけ
-  if (e.code === 1) { if (watching) setLive(false); if (compass) setCompass(false); }   // 許可が取り消されたら止める
+  if (e.code === 1) { geoDenied(); if (watching) setLive(false); if (compass) setCompass(false); }   // 許可が取り消されたら止める
   if (initialLocating) { if (e.code === 1) stopInitialLocate('許可なし'); return; }   // 許可がなければ諦める。それ以外は次の測位を待つ
   if (quietLocate) { quietLocate = false; return; }
   setPanel(true);
@@ -1687,8 +1702,10 @@ function initialView() {
   SS.set('fog_started', '1');
   if (v && isFinite(v.lat) && isFinite(v.lng) && isFinite(v.zoom)) { map.setView([v.lat, v.lng], v.zoom); fitted = true; return; }
   if (!navigator.geolocation) return;
-  // 許可が「granted」のときだけ自動で現在地へ寄る。iOS のホーム画面アプリは許可を覚えず起動のたびに「prompt」になり、
-  // 起動直後に許可ダイアログが出てしまうので、その場合は自動取得せず、◎ を押したときに聞く (データ全体表示のまま)
+  // 許可ダイアログが出ないと分かっているときだけ、自動で現在地へ寄る (起動直後にダイアログを出さない)。
+  // iOS は Permissions API が常に「prompt」なので、自前の控え (geoKept) で判断する。ここで取得することが、iOS の24時間の期限を延ばす役目も持つ。
+  // どちらでもなければ自動取得せず、◎ を押したときに聞く (データ全体表示のまま)
+  if (geoKept()) { startInitialLocate(); return; }
   if (!navigator.permissions) return;
   navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state === 'granted' && !initialLocating) startInitialLocate(); }).catch(() => {});   // 失敗したらデータ全体表示のまま
 }
