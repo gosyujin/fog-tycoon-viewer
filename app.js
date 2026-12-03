@@ -1464,22 +1464,25 @@ function geoOk() {
 const geoDenied = () => LS.set('fog_geo', null);
 const geoKept = () => { const g = geoMemo(); return !!g && g.n >= 2 && Date.now() - g.t < GEO_KEEP_MS; };
 // 起動時の現在地合わせ: iOS は起動直後の1回取得が失敗しやすいので、連続測位 (watch) で最初の1点が取れるまで待つ。
-// 取れたら現在地へ寄せて止める。地図を動かしたら諦める。INITIAL_LOCATE_MS 待っても取れなければ諦めて、理由を左下に出す。
+// 取れたら青い点を出し、現在地へ寄せて止める。待っている間に地図を動かしたら、寄せるのだけやめる (青い点は出す)。
+// INITIAL_LOCATE_MS 待っても取れなければ諦める。待っている間・諦めた理由・自動取得しなかった理由は、左下 (build の右) に出す。
 const INITIAL_LOCATE_MS = 60000;
-let initialLocating = false, initialTimer = 0;
-const onInitialDrag = () => stopInitialLocate();   // dragstart のイベントを「理由」として渡さない
+let initialLocating = false, initialCenter = false, initialTimer = 0;
+const geoNote = (s) => { const el = $('geoNote'); if (el) el.textContent = s ? ' · ' + s : ''; };
+const onInitialDrag = () => { initialCenter = false; };
 function stopInitialLocate(why) {
   if (!initialLocating) return;
   initialLocating = false; quietLocate = false;
   clearTimeout(initialTimer);
   map.off('dragstart', onInitialDrag);
   unwatchPos();
-  if (why) $('bt').textContent += ` · 現在地を取得できませんでした (${why})`;
+  geoNote(why ? `現在地を取得できず (${why})` : '');
 }
-function startInitialLocate() {
-  initialLocating = true; quietLocate = true;
+function startInitialLocate(center = true) {
+  initialLocating = true; quietLocate = true; initialCenter = center;
   map.on('dragstart', onInitialDrag);
   initialTimer = setTimeout(() => stopInitialLocate('時間切れ'), INITIAL_LOCATE_MS);
+  geoNote('現在地を取得中…');
   watchPos(60000);
 }
 // 連続測位 (watch) は1本だけ。リアルタイム追跡・コンパス・起動時の現在地合わせが共有し、全員が要らなくなったら止める
@@ -1505,7 +1508,7 @@ $('locate').onclick = () => {
 map.on('locationfound', (e) => {
   geoOk();
   lastPos = e.latlng;
-  if (initialLocating) { map.setView(e.latlng, e.accuracy > 500 ? 15 : 17); stopInitialLocate(); }   // 最初の1点で現在地へ
+  if (initialLocating) { if (initialCenter) map.setView(e.latlng, e.accuracy > 500 ? 15 : 17); stopInitialLocate(); }   // 最初の1点で現在地へ (地図を動かしていたら寄せない)
   if (watching) onLive(e);
   followStep();   // 点を足さない測位 (精度が悪い・動いていない) でも、現在地を中心に保つ
   fitted = true;   // 現在地に合わせたので、データ読み込み時の全体表示で上書きしない
@@ -1700,14 +1703,17 @@ addEventListener('pagehide', saveView);
 function initialView() {
   const v = SS.get('fog_started') && prevView && Date.now() - prevView.t < RESUME_MS ? prevView : null;
   SS.set('fog_started', '1');
-  if (v && isFinite(v.lat) && isFinite(v.lng) && isFinite(v.zoom)) { map.setView([v.lat, v.lng], v.zoom); fitted = true; return; }
+  // 再表示のときは位置を保ち、青い点だけ出す (center = false)
+  const center = !(v && isFinite(v.lat) && isFinite(v.lng) && isFinite(v.zoom));
+  if (!center) { map.setView([v.lat, v.lng], v.zoom); fitted = true; }
   if (!navigator.geolocation) return;
-  // 許可ダイアログが出ないと分かっているときだけ、自動で現在地へ寄る (起動直後にダイアログを出さない)。
+  // 許可ダイアログが出ないと分かっているときだけ、自動で現在地を取る (起動直後にダイアログを出さない)。
   // iOS は Permissions API が常に「prompt」なので、自前の控え (geoKept) で判断する。ここで取得することが、iOS の24時間の期限を延ばす役目も持つ。
-  // どちらでもなければ自動取得せず、◎ を押したときに聞く (データ全体表示のまま)
-  if (geoKept()) { startInitialLocate(); return; }
-  if (!navigator.permissions) return;
-  navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state === 'granted' && !initialLocating) startInitialLocate(); }).catch(() => {});   // 失敗したらデータ全体表示のまま
+  // どちらでもなければ自動取得せず、◎ を押したときに聞く (データ全体表示のまま)。その理由を左下に出す
+  if (geoKept()) { startInitialLocate(center); return; }
+  const skip = () => { const g = geoMemo(); geoNote(`◎ で現在地 (${g ? `控え${g.n}回・${Math.floor((Date.now() - g.t) / 3600e3)}時間前` : '控えなし'})`); };
+  if (!navigator.permissions) { skip(); return; }
+  navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state !== 'granted') skip(); else if (!initialLocating) startInitialLocate(center); }).catch(skip);
 }
 
 // ---------- ビルド表示・更新確認 (gyazo-tycoon-viewer と同じ方式) ----------
