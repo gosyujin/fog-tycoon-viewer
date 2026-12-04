@@ -494,6 +494,14 @@ document.addEventListener('visibilitychange', startRecentPoll);   // 裏に回�
 // ---------- 1本指ズーム: ダブルタップの2回目で指を離さず上下にドラッグ (他の地図アプリと同じ操作) ----------
 // ONE_FINGER_DIR: 1 = 下にドラッグで拡大 / -1 = 上にドラッグで拡大
 const ONE_FINGER_DIR = 1, ONE_FINGER_PX_PER_ZOOM = 90, DOUBLE_TAP_MS = 300, DOUBLE_TAP_PX = 30, DRAG_START_PX = 6;
+// 1回のタップで動かす処理を、ダブルタップの1回目では動かさないための待ち (1回目のタップの click は、2回目を待たずにすぐ来る)。
+// 触れ始めから DOUBLE_TAP_MS の間に2回目のタップが来なければ fn を呼び、来たら呼ばない。マウスのクリックと長押しは待たない
+let lastTouchStart = 0, singleTapTimer = 0;
+function onSingleTap(fn) {
+  clearTimeout(singleTapTimer);
+  const wait = lastTouchStart + DOUBLE_TAP_MS - Date.now();
+  if (wait <= 0) fn(); else singleTapTimer = setTimeout(fn, wait + 20);
+}
 (() => {
   const el = map.getContainer();
   let last = { t: 0, x: 0, y: 0 }, z = null;
@@ -504,9 +512,11 @@ const ONE_FINGER_DIR = 1, ONE_FINGER_PX_PER_ZOOM = 90, DOUBLE_TAP_MS = 300, DOUB
     if (now - last.t < DOUBLE_TAP_MS && Math.hypot(t.clientX - last.x, t.clientY - last.y) < DOUBLE_TAP_PX) {
       z = { y: t.clientY, zoom: map.getZoom(), moved: false, at: follow ? map.getSize().divideBy(2) : map.mouseEventToContainerPoint(t), snap: map.options.zoomSnap };
       last.t = 0;
+      clearTimeout(singleTapTimer);   // 1回目のタップで待たせていた処理 (路線の選択・解除) は、ダブルタップだったので捨てる
       e.preventDefault(); e.stopPropagation();   // 2回目のタップは Leaflet のドラッグ・クリックに渡さない
     } else {
       last = { t: now, x: t.clientX, y: t.clientY };
+      lastTouchStart = now;
     }
   }, opt);
   el.addEventListener('touchmove', (e) => {
@@ -1509,9 +1519,12 @@ $('lcPick').onchange = (e) => selectLine(lineSel.hits, +e.target.value);
 $('lcClose').onclick = clearLineSel;
 map.on('click', (e) => {
   if (recallOn || ciPicking) return;   // 履歴・チェックインの位置指定のタップは、そちらを優先する
-  const hits = linesAt(e.latlng);
-  if (hits.length) selectLine(hits, 0);
-  else if (lineSel) clearLineSel();   // 何もない所をタップしたら選択を外す
+  // ダブルタップ (1本指ズーム) の1回目のタップでは、選択を変えない (路線を選んだまま拡大縮小できるように)
+  onSingleTap(() => {
+    const hits = linesAt(e.latlng);
+    if (hits.length) selectLine(hits, 0);
+    else if (lineSel) clearLineSel();   // 何もない所をタップしたら選択を外す
+  });
 });
 
 // 現在地 (Geolocation は HTTPS が必要。GitHub Pages なら可)
