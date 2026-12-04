@@ -109,6 +109,33 @@ async function fetchRecent() {
 // ---------- 地図 ----------
 // rotate: leaflet-rotate。コンパスモード (◎ 長押し) で地図を端末の向きに回すためだけに使う (指での回転・回転コントロールは無効)
 const map = L.map('map', { zoomSnap: 0.5, preferCanvas: true, fadeAnimation: false, rotate: true, touchRotate: false, shiftKeyRotate: false, rotateControl: false });   // fadeAnimation: タイルをフェードインさせず、読めた瞬間に出す
+// ベクター (路線図・ピン・軌跡) を描く canvas。Leaflet の既定は「表示領域の 10% 外側まで描き、動かし終わってから描き直す」なので、動かしている間は端で切れて見える。
+// 表示領域の外側 VIEW_PAD (縦横それぞれの割合) まで先に描いておき、それでも描いた範囲の外が見えたら、動かしている途中でも描き直す。
+const VIEW_PAD = 0.5;
+const CANVAS_MAX_PX = 16e6;   // canvas 1枚の画素数の上限 (古い iOS は約 1677 万画素を超えると真っ白になる)。画面が大きい端末では余白を減らして収める
+const viewPad = () => {
+  const vs = map.getSize(), k = L.Browser.retina ? 2 : 1;   // Leaflet の canvas は Retina で2倍
+  return Math.max(0.1, Math.min(VIEW_PAD, (Math.sqrt(CANVAS_MAX_PX / Math.max(1, vs.x * vs.y * k * k)) - 1) / 2));
+};
+const paddedRenderers = [];
+function paddedCanvas(opts) {
+  const r = L.canvas({ ...opts, padding: viewPad() });
+  r.on('update', () => { r._origin = map._loaded ? map.getPixelOrigin() : null; });   // 描いたときの座標の基準 (ズームなどで変わる)
+  paddedRenderers.push(r);
+  return r;
+}
+map.options.renderer = paddedCanvas({});   // 既定の canvas (軌跡・追跡の線)
+map.on('resize', () => { const p = viewPad(); for (const r of paddedRenderers) r.options.padding = p; });
+map.on('move', () => {
+  if (map._animatingZoom) return;
+  const vs = map.getSize(), z = map.getZoom(), po = map.getPixelOrigin();
+  const view = L.bounds([[0, 0], [vs.x, 0], [0, vs.y], [vs.x, vs.y]].map((p) => map.containerPointToLayerPoint(p)));
+  for (const r of paddedRenderers) {
+    // ズームの途中 (描いたときと縮尺・基準が違う) は Leaflet に任せる。線の座標は zoomend まで前の縮尺のまま
+    if (!r._map || !r._bounds || r._zoom !== z || !r._origin || !r._origin.equals(po)) continue;
+    if (!r._bounds.contains(view)) r._update();
+  }
+});
 // 動かしている間も、表示領域の外側 EDGE_TILES 枚ぶんまで先に読む (Leaflet の既定は、モバイルでは動かし終わってから表示領域だけを読むので、
 // 隣の地区に動かすと一度空白になる。保存済み (sw.js) なら、端に入る前にもう描かれている)。
 const EDGE_TILES = 1;
@@ -228,52 +255,83 @@ function buildCells() {
   for (const c of byCell.values()) cells.push([c.la / c.n, c.lo / c.n, c.days.size]);
 }
 
-// 霧: 画面全体を覆い、各点の周りを destination-out でくり抜く
+// 霧: 全体を覆い、各点の周りを destination-out でくり抜く。
+// canvas は表示領域より VIEW_PAD ぶん広く描いておき、動かしている間は描き直さずに地図と一緒に動かす。
+// 描き直すのは、描いた範囲の外が見えるとき (動かしている途中でも) と、動かし終わって余白が半分より減ったとき。
+// ぼかしてあるので解像度は FOG_SCALE_MAX 倍まで (広く描くぶんの画素数を抑える)。大きい画面では FOG_MAX_PX に収まるように下げる。
+const FOG_SCALE_MAX = 2, FOG_MAX_PX = 8e6;
 const Fog = L.Layer.extend({
   onAdd(m) {
     this._map = m;
     this._c = L.DomUtil.create('canvas', 'leaflet-zoom-hide fog-canvas');
     m.getPanes().overlayPane.appendChild(this._c);
-    m.on('move zoom resize viewreset rotate', this.redraw, this);
+    m.on('resize viewreset rotate', this.redraw, this);
+    m.on('zoom', this._onZoom, this); m.on('move', this._onMove, this); m.on('moveend', this._onMoveEnd, this);
     this.redraw();
   },
   onRemove(m) {
-    m.off('move zoom resize viewreset rotate', this.redraw, this);
+    m.off('resize viewreset rotate', this.redraw, this);
+    m.off('zoom', this._onZoom, this); m.off('move', this._onMove, this); m.off('moveend', this._onMoveEnd, this);
     this._c.remove();
   },
-  redraw() {
-    const m = this._map, vs = m.getSize(), dpr = window.devicePixelRatio || 1, c = this._c;
-    // 地図が回っているとき (leaflet-rotate) は、画面を覆う正方形を回転と逆向きに回して置く。霧は画面に対して傾かず、四隅も欠けない。
+  redraw() { this._draw(true); },
+  // 描いたときから表示領域が動いた量 (px)。縮尺・画面の大きさ・座標の基準が変わっていたら null (必ず描き直す)
+  _shift() {
+    const m = this._map, d = this._drawn;
+    if (!d || d.zoom !== m.getZoom() || !d.size.equals(m.getSize()) || !d.origin.equals(m.getPixelOrigin())) return null;
+    return m.containerPointToLayerPoint([0, 0]).subtract(d.tl);
+  },
+  _onZoom() { this._draw(false); },   // ピンチの間は毎回描き直すので、余白なしで軽く描く (終わったら moveend で余白つきに描き直す)
+  _onMove() { const s = this._shift(), d = this._drawn; if (!s || Math.abs(s.x) > d.pad.x || Math.abs(s.y) > d.pad.y) this._draw(true); },
+  _onMoveEnd() { const s = this._shift(), d = this._drawn; if (!s || !d.full || Math.abs(s.x) > d.pad.x / 2 || Math.abs(s.y) > d.pad.y / 2) this._draw(true); },
+  _draw(padded) {
+    const m = this._map, vs = m.getSize(), c = this._c;
+    // 地図が回っているとき (leaflet-rotate) は、画面を覆う正方形を回転と逆向きに回して置く。霧は画面に対して傾かず、四隅も欠けない (余白なし。動くたびに描き直す)。
     // o: canvas の左上 (画面座標)。点は画面座標から o を引いて描く
     const bearing = m.getBearing ? m.getBearing() : 0, S = bearing ? Math.ceil(Math.hypot(vs.x, vs.y)) : 0;
-    const size = S ? L.point(S, S) : vs, o = S ? L.point((vs.x - S) / 2, (vs.y - S) / 2) : L.point(0, 0);
+    const pad = padded && !S ? vs.multiplyBy(VIEW_PAD).round() : L.point(0, 0);
+    const size = S ? L.point(S, S) : vs.add(pad.multiplyBy(2)), o = S ? L.point((vs.x - S) / 2, (vs.y - S) / 2) : pad.multiplyBy(-1);
     if (S) {
       const lc = m.containerPointToLayerPoint(vs.divideBy(2));
       c.style.transform = `translate3d(${lc.x - S / 2}px, ${lc.y - S / 2}px, 0) rotate(${-bearing}deg)`;
-    } else L.DomUtil.setPosition(c, m.containerPointToLayerPoint([0, 0]));
-    c.width = size.x * dpr; c.height = size.y * dpr;
+    } else L.DomUtil.setPosition(c, m.containerPointToLayerPoint(o));
+    this._drawn = { zoom: m.getZoom(), size: vs, origin: m.getPixelOrigin(), tl: m.containerPointToLayerPoint([0, 0]), pad, full: padded || !!S };
+    const scale = Math.min(window.devicePixelRatio || 1, FOG_SCALE_MAX, Math.sqrt(FOG_MAX_PX / (size.x * size.y)));
+    const w = Math.round(size.x * scale), h = Math.round(size.y * scale);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }   // 大きさが同じなら作り直さない (iOS は canvas を作り直すたびにメモリを確保し直す)
     c.style.width = size.x + 'px'; c.style.height = size.y + 'px';
     const g = c.getContext('2d');
-    g.scale(dpr, dpr);
+    g.setTransform(w / size.x, 0, 0, h / size.y, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, size.x, size.y);
     g.fillStyle = `rgba(8, 10, 16, ${+$('density').value / 100})`;
     g.fillRect(0, 0, size.x, size.y);
     g.globalCompositeOperation = 'destination-out';
     const mpp = 40075016.686 * Math.cos(m.getCenter().lat * Math.PI / 180) / (256 * 2 ** m.getZoom());
     const r = Math.max(3, +$('radius').value / mpp);
-    const b = m.getBounds().pad(r * mpp / 111000 + 0.01);
+    // 描く範囲: canvas の四隅の緯度経度に、晴れ半径ぶんを足す (範囲のすぐ外の点も、円が中にかかる)
+    const cs = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([i, j]) => m.containerPointToLatLng([o.x + size.x * i, o.y + size.y * j]));
+    const dLat = r * mpp / 111000, dLon = dLat / Math.max(0.01, Math.cos(m.getCenter().lat * Math.PI / 180));
+    const b = {
+      s: Math.min(...cs.map((p) => p.lat)) - dLat, n: Math.max(...cs.map((p) => p.lat)) + dLat,
+      w: Math.min(...cs.map((p) => p.lng)) - dLon, e: Math.max(...cs.map((p) => p.lng)) + dLon,
+    };
     const step = Math.max(1, r / 3), seen = new Set();   // 近接点は同じピクセルセルに丸めて描画を減らす
-    for (const [, lat, lon] of points.concat(live)) {
-      if (!b.contains([lat, lon])) continue;
-      const p = m.latLngToContainerPoint([lat, lon]).subtract(o);
-      const key = Math.round(p.x / step) + ',' + Math.round(p.y / step);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const grad = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-      grad.addColorStop(0, 'rgba(0,0,0,1)');
-      grad.addColorStop(0.6, 'rgba(0,0,0,1)');
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = grad;
-      g.beginPath(); g.arc(p.x, p.y, r, 0, Math.PI * 2); g.fill();
+    for (const list of [points, live]) {
+      for (let i = 0; i < list.length; i++) {
+        const lat = list[i][1], lon = list[i][2];
+        if (lat < b.s || lat > b.n || lon < b.w || lon > b.e) continue;
+        const p = m.latLngToContainerPoint([lat, lon]).subtract(o);
+        const key = Math.round(p.x / step) + ',' + Math.round(p.y / step);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const grad = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+        grad.addColorStop(0, 'rgba(0,0,0,1)');
+        grad.addColorStop(0.6, 'rgba(0,0,0,1)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = grad;
+        g.beginPath(); g.arc(p.x, p.y, r, 0, Math.PI * 2); g.fill();
+      }
     }
     if (mode === 'heat') this._heat(g, m, size, r, b, o);   // 晴れた所の上に、訪問日数の色を重ねる
   },
@@ -289,7 +347,7 @@ const Fog = L.Layer.extend({
     if (heatBuf.length < gw * gh) heatBuf = new Float32Array(gw * gh);
     const F = heatBuf; F.fill(0, 0, gw * gh);
     const add = (lat, lon, n) => {
-      if (!b.contains([lat, lon])) return;
+      if (lat < b.s || lat > b.n || lon < b.w || lon > b.e) return;
       const p = m.latLngToContainerPoint([lat, lon]).subtract(o), cx = p.x / step, cy = p.y / step;
       const x0 = Math.max(0, Math.ceil(cx - rg)), x1 = Math.min(gw - 1, Math.floor(cx + rg));
       const y0 = Math.max(0, Math.ceil(cy - rg)), y1 = Math.min(gh - 1, Math.floor(cy + rg));
@@ -531,7 +589,7 @@ const RECALL_MERGE_SEC = 15 * 60;   // 半径の外に出て、この時間以�
 let recallOn = false, recallR = 100, recallAt = null, recallDay = null;
 // 回転する層 (leaflet-rotate の rotatePane。本体はプラグインが無く mapPane) の中に置く。mapPane の直下だと、回らない層 (ポップアップ・ラベル) の上に重なってしまう
 map.createPane('recall', map.getPane('rotatePane')).style.zIndex = 450;   // 霧 (overlayPane=400) より上
-const recallRenderer = L.canvas({ pane: 'recall' });
+const recallRenderer = paddedCanvas({ pane: 'recall' });
 const recallLayer = L.layerGroup().addTo(map), dayLayer = L.layerGroup().addTo(map);
 const tzSec = () => new Date().getTimezoneOffset() * 60;
 const hm = (ts) => new Date(ts * 1000).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
@@ -634,7 +692,7 @@ const pinPref = {
   set(v) { try { localStorage.setItem('fog_pins', v); } catch {} },
 };
 map.createPane('pins', map.getPane('rotatePane')).style.zIndex = 460;   // 履歴の円・軌跡 (450) より上
-const pinRenderer = L.canvas({ pane: 'pins', tolerance: 10 });   // 指で押しやすいよう当たりを広げる
+const pinRenderer = paddedCanvas({ pane: 'pins', tolerance: 10 });   // 指で押しやすいよう当たりを広げる
 const pinLayer = L.layerGroup();
 const dayText = (ts) => new Date(ts * 1000).toLocaleDateString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' });
 
@@ -1243,7 +1301,8 @@ $('logout').onclick = () => {
 // 画面左上の「電車」「地下鉄」「バス」でオンオフし (既定オフ・状態は SETTING_IDS で fog_settings に保存)、オンにしたとき初めてその種別のデータを読む。
 // 路線をタップすると、その路線を橙で強調し、全駅 (バスは全停留所) に丸印と名前の吹き出しを出す。路線名は画面下のカードに出す。
 // 同じ道を何本もの路線が通るので、タップした所に重なる路線はカードの選択欄で切り替える。何もない所をタップする・× で選択を外す。
-// ヒートマップ (霧の上に重なる青〜赤のぼかし) と見分けがつくよう、線は白い縁取りをつけてくっきり描く。
+// 線は暗い縁取りの上に、路線の色の破線で描く。縁取りを白にすると、霧の中では「細く晴れた道」に見えて、霧の晴れ方と見分けがつかなかった。
+// 暗い縁取りなら、霧の中では色の破線だけが浮き、晴れた所・ヒートマップ (青〜赤のぼかし) の上では縁でくっきり分かれる。
 const LINES_BASE = new URL('../line-on-map/data/', location.href).href;   // 本番は https://gosyujin.com/line-on-map/data/ (sw.js が端末に保存する)
 const LINE_TAP_PX = 14;   // 指で押しやすいよう、線から離れていてもこの距離 (画面上の px) 以内なら当たりとする
 // 重なったときは下から バス → 電車 → 地下鉄 の順に描く (回る層 rotatePane の中。霧 (400) より上、履歴 (450)・ピン (460) より下)
@@ -1252,11 +1311,22 @@ const LINE_CATS = [
   { key: 'train', id: 'lnTrain', label: '電車', weight: 2, dash: '8 5', z: 421 },
   { key: 'subway', id: 'lnSubway', label: '地下鉄', weight: 2, dash: '8 5', z: 422 },
 ];
-for (const c of LINE_CATS) { map.createPane('lines-' + c.key, map.getPane('rotatePane')).style.zIndex = c.z; c.renderer = L.canvas({ pane: 'lines-' + c.key }); }
+for (const c of LINE_CATS) { map.createPane('lines-' + c.key, map.getPane('rotatePane')).style.zIndex = c.z; c.renderer = paddedCanvas({ pane: 'lines-' + c.key }); }
 map.createPane('lines-sel', map.getPane('rotatePane')).style.zIndex = 423;   // 選んだ路線 (強調・駅の丸印)。全種別の線より上
-const selRenderer = L.canvas({ pane: 'lines-sel' });
+const selRenderer = paddedCanvas({ pane: 'lines-sel' });
 const LINE_HIGHLIGHT = '#ff8a00';
-const LINE_CASING = 2;   // 白い縁取りの太さ (線の太さに足す)。縁取りは途切れない白、その上に路線の色の破線
+const LINE_CASING = 2, LINE_CASING_COLOR = '#0b0e14';   // 縁取りの太さ (線の太さに足す) と色。縁取りは途切れない暗い線、その上に路線の色の破線
+// 暗い色の路線 (黒・濃紺など) は、暗い縁取りと霧に沈んで見えなくなるので、白に寄せて描く
+const LINE_MIN_LUM = 0.1;
+function lineDrawColour(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return '#9ca3af';
+  const n = parseInt(m[1], 16), rgb = [n >> 16, (n >> 8) & 255, n & 255];
+  const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  let c = rgb;
+  for (let k = 0.1; lum(c) < LINE_MIN_LUM && k <= 1; k += 0.1) c = rgb.map((v) => Math.round(v + (255 - v) * k));
+  return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+}
 
 // 端点が一致する線分をつなげて長い線にする (データは数十〜数百mごとに切れていて、そのままだと破線が切れ目ごとに始まり直す)。当たり判定も軽くなる
 function chainSegs(segs) {
@@ -1319,11 +1389,11 @@ async function setLines(c, on) {
     if (!$(c.id).checked) return;   // 読み込み中にオフにされた
     if (!c.layer) {
       const base = { pane: 'lines-' + c.key, renderer: c.renderer, interactive: false };
-      // 白い縁取りは全路線を1本の線にまとめて先に描く (色が同じなので。路線ごとに描くより軽い)。その上に路線の色の線
-      const casing = L.polyline(d.feats.flatMap((f) => f.segs.map((seg) => seg.map(([lon, lat]) => [lat, lon]))), { ...base, color: '#fff', weight: c.weight + LINE_CASING, opacity: 0.9 });
+      // 縁取りは全路線を1本の線にまとめて先に描く (色が同じなので。路線ごとに描くより軽い)。その上に路線の色の線
+      const casing = L.polyline(d.feats.flatMap((f) => f.segs.map((seg) => seg.map(([lon, lat]) => [lat, lon]))), { ...base, color: LINE_CASING_COLOR, weight: c.weight + LINE_CASING, opacity: 0.9 });
       c.layer = L.layerGroup([casing, ...d.feats.map((f) => L.polyline(
         f.segs.map((seg) => seg.map(([lon, lat]) => [lat, lon])),
-        { ...base, color: f.colour || '#555', weight: c.weight, opacity: 1, dashArray: c.dash, lineCap: 'butt' },
+        { ...base, color: lineDrawColour(f.colour), weight: c.weight, opacity: 1, dashArray: c.dash, lineCap: 'butt' },
       ))]);
     }
     c.layer.addTo(map);
@@ -1594,7 +1664,6 @@ function onLive(e) {
   live.push([now, e.latlng.lat, e.latlng.lng]);
   liveSegs[liveSegs.length - 1].push(e.latlng);
   liveLine.setLatLngs(liveSegs);
-  if (follow && !touching) return;   // 追従は locationfound の followStep が動かし、move で霧も再描画される
   if ($('fog').checked && map.hasLayer(fog)) fog.redraw();   // データ未読み込みで霧が載っていないときは何もしない
 }
 function setLive(on) {
