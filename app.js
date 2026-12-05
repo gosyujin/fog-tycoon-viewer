@@ -1105,9 +1105,10 @@ $('ciWhere').addEventListener('input', ciFillNames);
 function ciLocate() {
   $('ciPos').textContent = '現在地を取得中…';
   if (!navigator.geolocation) { $('ciPos').textContent = 'この端末では現在地が使えません。「地図で指定」を使ってください'; return; }
+  geoAsk('✅');
   navigator.geolocation.getCurrentPosition(
-    (p) => { geoOk(); ciSetPos(p.coords.latitude, p.coords.longitude, `現在地 (精度 ±${Math.round(p.coords.accuracy)}m)`); },
-    () => { $('ciPos').textContent = '現在地を取得できません。「地図で指定」を使ってください'; },
+    (p) => { geoResult(true); ciSetPos(p.coords.latitude, p.coords.longitude, `現在地 (精度 ±${Math.round(p.coords.accuracy)}m)`); },
+    (e) => { geoResult(false, e.code); $('ciPos').textContent = '現在地を取得できません。「地図で指定」を使ってください'; },
     { enableHighAccuracy: true, timeout: 10000, maximumAge: 20000 },
   );
 }
@@ -1246,14 +1247,15 @@ $('homeBtn').onclick = (e) => {
 $('homeHere').onclick = () => {
   if (!navigator.geolocation) { toast('この端末では現在地が使えません。住所を入れてください', 5000); return; }
   toast('現在地を取得中…', 0);
+  geoAsk('🏠');
   navigator.geolocation.getCurrentPosition(
     (p) => {
-      geoOk();
+      geoResult(true);
       $('homeDest').value = `${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}`;
       homeSave();
       toast(`🏠 の行き先を今いる場所にしました (精度 ±${Math.round(p.coords.accuracy)}m)`, 5000);
     },
-    () => toast('現在地を取得できません。住所を入れてください', 5000),
+    (e) => { geoResult(false, e.code); toast('現在地を取得できません。住所を入れてください', 5000); },
     { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
   );
 };
@@ -1533,22 +1535,35 @@ map.createPane('mePane', map.getPane('norotatePane') || map.getPane('mapPane')).
 const meIcon = L.divIcon({ className: 'me-dot', iconSize: [14, 14] });
 const me = L.layerGroup().addTo(map);
 let quietLocate = false;   // 起動時の自動取得は失敗してもパネルを開かない
-// 位置情報の許可の控え。iOS (WebKit) は許可を端末側に「最後に位置を求めてから24時間」だけ覚え、その間に2回許可するまでは毎回ダイアログを出す。
-// 位置を求めるたびに24時間が延びるので、覚えているはずの間 (geoKept) は起動時にも取得して延ばす。Permissions API は iOS では常に prompt を返すので、自前で数える。
-// n: 24時間を空けずに位置が取れたページ表示の回数 (WebKit が数えるのはページ表示ごとに1回)、t: 最後に取れた時刻
-const GEO_TTL_MS = 24 * 3600 * 1000, GEO_KEEP_MS = 23 * 3600 * 1000;   // KEEP: 切れる間際に起動してダイアログが出ないよう、1時間手前まで
-let geoCounted = false;
-const geoMemo = () => { try { const g = JSON.parse(LS.get('fog_geo')); return g && isFinite(g.t) && isFinite(g.n) ? g : null; } catch { return null; } };
-function geoOk() {
-  const g = geoMemo(), now = Date.now(), alive = g && now - g.t < GEO_TTL_MS;
-  LS.set('fog_geo', JSON.stringify({ t: now, n: geoCounted ? (g ? g.n : 1) : (alive ? g.n + 1 : 1) }));
-  geoCounted = true;
+// 位置情報の記録 (切り分け用)。iOS は位置情報の許可を約24時間で忘れて聞き直すが、いつ忘れるかの決まりを実機で確かめられていない。
+// ページ表示ごとの最初の位置要求 (iOS が許可を判定するのはこの1回) について、きっかけ・結果・かかった秒数を端末に残す (⚙ の「位置情報の記録」)。
+// ダイアログが出たかは直接は分からないので、秒数 (人が押すぶん長い) と、待つ間にページがフォーカスを失ったか (blur) を手がかりにする。
+const GEO_LOG_MAX = 60;
+const geoLogs = () => { try { const a = JSON.parse(LS.get('fog_geolog')); return Array.isArray(a) ? a : []; } catch { return []; } };
+function geoLog(msg, kind = '') { LS.set('fog_geolog', JSON.stringify([...geoLogs(), [Date.now(), msg, kind]].slice(-GEO_LOG_MAX))); }
+let geoAskAt = 0, geoSrc = '', geoDone = false, geoBlur = false;
+const onGeoBlur = () => { geoBlur = true; };
+function geoAsk(src) {
+  if (geoAskAt) return;
+  geoAskAt = Date.now(); geoSrc = src;
+  addEventListener('blur', onGeoBlur);
 }
-const geoDenied = () => LS.set('fog_geo', null);
-const geoKept = () => { const g = geoMemo(); return !!g && g.n >= 2 && Date.now() - g.t < GEO_KEEP_MS; };
+function geoResult(ok, code) {
+  if (geoDone || !geoAskAt || (!ok && code !== 1)) return;   // 測位の失敗 (圏外・時間切れ) は許可の判定ではないので、次の結果を待つ
+  geoDone = true;
+  removeEventListener('blur', onGeoBlur);
+  const now = Date.now(), prev = geoLogs().filter((e) => e[2] === 'ok').pop();
+  geoLog(`${geoSrc}: ${ok ? '取得' : '拒否'} ${((now - geoAskAt) / 1000).toFixed(1)}秒${geoBlur ? '・blur' : ''}${prev ? `・前回の取得から${((now - prev[0]) / 3600e3).toFixed(1)}時間` : ''}`, ok ? 'ok' : 'ng');
+}
+LS.set('fog_geo', null);   // 2026-12-03〜05 に使った「許可の控え」の残り
+$('geoLogBox').addEventListener('toggle', () => {
+  if (!$('geoLogBox').open) return;
+  const f = (t) => new Date(t).toLocaleString('ja-JP', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  $('geoLog').textContent = geoLogs().reverse().map(([t, m]) => `${f(t)} ${m}`).join('\n') || 'まだ記録がありません';
+});
 // 起動時の現在地合わせ: iOS は起動直後の1回取得が失敗しやすいので、連続測位 (watch) で最初の1点が取れるまで待つ。
 // 取れたら青い点を出し、現在地へ寄せて止める。待っている間に地図を動かしたら、寄せるのだけやめる (青い点は出す)。
-// INITIAL_LOCATE_MS 待っても取れなければ諦める。待っている間・諦めた理由・自動取得しなかった理由は、左下 (build の右) に出す。
+// INITIAL_LOCATE_MS 待っても取れなければ諦める。待っている間と諦めた理由は、左下 (build の右) に出す。
 const INITIAL_LOCATE_MS = 60000;
 let initialLocating = false, initialCenter = false, initialTimer = 0;
 const geoNote = (s) => { const el = $('geoNote'); if (el) el.textContent = s ? ' · ' + s : ''; };
@@ -1566,6 +1581,7 @@ function startInitialLocate(center = true) {
   map.on('dragstart', onInitialDrag);
   initialTimer = setTimeout(() => stopInitialLocate('時間切れ'), INITIAL_LOCATE_MS);
   geoNote('現在地を取得中…');
+  geoAsk('起動時');
   watchPos(60000);
 }
 // 連続測位 (watch) は1本だけ。リアルタイム追跡・コンパス・起動時の現在地合わせが共有し、全員が要らなくなったら止める
@@ -1586,10 +1602,11 @@ $('locate').onclick = () => {
   if (!navigator.geolocation) { $('stats').textContent = 'この端末では現在地を取得できません'; return; }
   stopInitialLocate();
   quietLocate = false;
+  geoAsk('◎');
   map.locate({ setView: true, maxZoom: 17, enableHighAccuracy: true, timeout: 15000 });
 };
 map.on('locationfound', (e) => {
-  geoOk();
+  geoResult(true);
   lastPos = e.latlng;
   if (initialLocating) { if (initialCenter) map.setView(e.latlng, e.accuracy > 500 ? 15 : 17); stopInitialLocate(); }   // 最初の1点で現在地へ (地図を動かしていたら寄せない)
   if (watching) onLive(e);
@@ -1600,8 +1617,9 @@ map.on('locationfound', (e) => {
   L.marker(e.latlng, { pane: 'mePane', icon: meIcon, interactive: false, keyboard: false }).addTo(me);
 });
 map.on('locationerror', async (e) => {
+  geoResult(false, e.code);
   if ((watching || compass) && e.code === 3) return;   // 追跡中のタイムアウトは次の測位を待つだけ
-  if (e.code === 1) { geoDenied(); if (watching) setLive(false); if (compass) setCompass(false); }   // 許可が取り消されたら止める
+  if (e.code === 1) { if (watching) setLive(false); if (compass) setCompass(false); }   // 許可が取り消されたら止める
   if (initialLocating) { if (e.code === 1) stopInitialLocate('許可なし'); return; }   // 許可がなければ諦める。それ以外は次の測位を待つ
   if (quietLocate) { quietLocate = false; return; }
   setPanel(true);
@@ -1689,6 +1707,7 @@ function setLive(on) {
   $('live').setAttribute('aria-pressed', on);
   if (on) {
     quietLocate = false;
+    geoAsk('●');
     watchPos();
     if (lastPos) map.setView(lastPos, Math.max(map.getZoom(), 16));   // 追跡を始めたときだけ、街区が見える縮尺まで寄る (以降は縮尺に触れない)
     else firstFollowZoom = true;
@@ -1738,6 +1757,7 @@ async function setCompass(on) {
     addEventListener('deviceorientationabsolute', onOrientation);
     compassWait = setTimeout(() => { toast('端末の向きを取得できません'); setCompass(false); }, COMPASS_WAIT_MS);   // 向きが1度も来なければ諦める (PC など)
     setFollow(true);
+    geoAsk('コンパス');
     watchPos();
     if (lastPos) followStep();
     toast('コンパス: 向いている方向が上になります (もう一度長押しで解除)');
@@ -1789,13 +1809,15 @@ function initialView() {
   const center = !(v && isFinite(v.lat) && isFinite(v.lng) && isFinite(v.zoom));
   if (!center) { map.setView([v.lat, v.lng], v.zoom); fitted = true; }
   if (!navigator.geolocation) return;
-  // 許可ダイアログが出ないと分かっているときだけ、自動で現在地を取る (起動直後にダイアログを出さない)。
-  // iOS は Permissions API が常に「prompt」なので、自前の控え (geoKept) で判断する。ここで取得することが、iOS の24時間の期限を延ばす役目も持つ。
-  // どちらでもなければ自動取得せず、◎ を押したときに聞く (データ全体表示のまま)。その理由を左下に出す
-  if (geoKept()) { startInitialLocate(center); return; }
-  const skip = () => { const g = geoMemo(); geoNote(`◎ で現在地 (${g ? `控え${g.n}回・${Math.floor((Date.now() - g.t) / 3600e3)}時間前` : '控えなし'})`); };
-  if (!navigator.permissions) { skip(); return; }
-  navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state !== 'granted') skip(); else if (!initialLocating) startInitialLocate(center); }).catch(skip);
+  // 許可が「granted」のときだけ自動で現在地を取る。iOS のホーム画面アプリは起動のたびに「prompt」になるので自動取得せず、◎ を押したときに聞く。
+  // (2026-12-03〜05 に「iOS が許可を覚えている間だけ起動時に取る」を試したが、覚えている期間を読み違え、起動直後にダイアログが出たのでやめた。
+  //  決まりが分かるまで戻さない。起動のたびの許可状態は、下の geoLog で記録している)
+  const kind = center ? '新規' : '再表示';
+  if (!navigator.permissions) { geoLog(`起動 (${kind})・権限APIなし`); return; }
+  navigator.permissions.query({ name: 'geolocation' }).then((p) => {
+    geoLog(`起動 (${kind})・権限API ${p.state}`);
+    if (p.state === 'granted' && !initialLocating) startInitialLocate(center);
+  }).catch(() => geoLog(`起動 (${kind})・権限API 失敗`));
 }
 
 // ---------- ビルド表示・更新確認 (gyazo-tycoon-viewer と同じ方式) ----------
