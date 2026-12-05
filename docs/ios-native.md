@@ -22,7 +22,7 @@
 
 | 効果 | 今(PWA) | ネイティブ化後 | 段階 |
 |---|---|---|---|
-| 位置情報の許可が残る | ホーム画面アプリは起動のたびに `prompt` に戻る(`app.js` の `initialView`) | 「アプリの使用中は許可」を一度選べば残る。起動時の現在地合わせも戻せる | 1 |
+| 位置情報の許可が残る | 短い間に2回許可すると約24時間は聞かれないが、あいだが空くとまた聞かれる。許可状態の問い合わせはその間も `prompt` のまま(2026-12-03 の実機での確認と WebKit のソース。問い合わせの結果は `fog_geolog` に記録している) | 「アプリの使用中は許可」を一度選べば残る。起動時の現在地合わせも戻せる | 1 |
 | コンパスの許可 | ◎ の長押しのたびに「モーションと方向」を聞かれうる | 枠の側で許可を返せる見込み | 1 |
 | 長押しの振動 | `navigator.vibrate` は iOS では動かない | 動く | 1 |
 | 追跡(●)中の画面 | 画面を点けたままにする(Wake Lock)。背景に回ると測位が止まる | 画面を消しても枠が測位を続け、戻ったときにまとめて線と霧に反映できる | 2 |
@@ -53,7 +53,8 @@
 
 - 枠は公開ページ(`https://gosyujin.com/fog-tycoon-viewer/`)をそのまま読み込む。`app.js` は変えない。
 - 枠が起動時に JS を差し込み、`navigator.geolocation` を置き換える。`app.js` と Leaflet(`map.locate`)は、置き換えたものをそのまま呼ぶ。
-- **Web 表示部品に載せるだけでは直らない。** 載せただけのアプリで「許可を24時間しか覚えない」という報告がある。ブラウザの位置情報を通さず、Swift から直接渡すのが要点。
+- **Web 表示部品に載せるだけでは直らない。** Web 表示部品の既定の判定は、PWA で見えているのと同じ決まり(ホスト名ごとに保存し、2回許可したら24時間だけ聞かない)で動く。載せただけのアプリで「許可を24時間しか覚えない」という報告もある。ブラウザの位置情報を通さず、Swift から直接渡すのが要点。
+- 確認に使う `fog_geolog` は `app.js` 側(`geoAsk` / `geoResult`)で記録しているので、置き換えたあとも残る。
 - 許可状態の問い合わせ(`navigator.permissions.query`)も `granted` を返すように置き換える。そうしないと起動時の現在地合わせが動かない。
 - コンパスの許可と振動も、同じ橋渡しで足す。
 
@@ -124,6 +125,7 @@ func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocatio
 
 - 無料アカウントの上限(1台に3本、App ID は7日で10個、署名は7日): [Apple: メンバーシップの比較](https://developer.apple.com/support/compare-memberships/)
 - Web 表示部品に載せただけでは許可を24時間しか覚えないという報告(Apple からの回答なし): [Apple Developer Forums 775716](https://developer.apple.com/forums/thread/775716)
+- 許可を聞かない条件(2回・24時間)と保存先(アプリ内の `Library/WebKit/GeolocationSitesV2.plist`): [WebKit のソース WKWebGeolocationPolicyDeciderIOS.mm](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/ios/WKWebGeolocationPolicyDeciderIOS.mm)
 - 位置情報のダイアログが二重に出る件と、`navigator.geolocation` を置き換える回避策: [Apple Developer Forums 129742](https://developer.apple.com/forums/thread/129742)
 - Dropbox の、戻り先を付けない認可: [Dropbox OAuth Guide](https://developers.dropbox.com/oauth-guide)
 - 独自の配信元では Service Worker が使えない件: [WebKit Bug 206741](https://bugs.webkit.org/show_bug.cgi?id=206741)
