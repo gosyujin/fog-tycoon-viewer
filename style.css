@@ -63,16 +63,38 @@ body { font: 14px/1.4 system-ui, sans-serif; }
   width: 40px; height: 40px; border: 0; border-radius: 50%; cursor: pointer; padding: 0;
   background: rgba(20, 24, 33, .85); color: #eee; font-size: 22px; line-height: 40px;
 }
+/* ⚙ のパネル: ⚙ のすぐ下に開き、下のボタンの列の手前で止める (収まらない分はパネルの中でスクロール)。開いている間は 🕘・🏠 を隠し、他のボタンと重ねない */
+#ui.open { z-index: 1003; }
+#ui.open #recallBtn, #ui.open #homeBtn { display: none; }
 #panel {
-  background: rgba(20, 24, 33, .85); color: #eee; padding: 10px 12px;
-  border-radius: 8px; display: grid; gap: 6px; width: 220px;
+  background: rgba(20, 24, 33, .94); color: #eee; padding: 10px 12px; box-sizing: border-box;
+  border-radius: 8px; display: grid; gap: 8px; width: min(260px, calc(100vw - 20px));
+  /* 上: ⚙ の下端 (56px)。下: 下のボタンの上端 (82px)、キーボードが出ていればその上 */
+  max-height: calc(100vh - 56px - env(safe-area-inset-top) - max(var(--kb, 0px), 82px + env(safe-area-inset-bottom)));
+  overflow-y: auto; overscroll-behavior: contain;
 }
-#panel input[type=range] { width: 100%; }
-#panel select { max-width: 100%; }
+/* 中は「見出しつきの区画 (section > h3)」の並び。区画の中は、項目 (dt) と値 (dd) の2列。.pn-stack は入力欄が長い項目用で、項目の下に値を置く */
+#panel h2 { margin: 0; font-size: 15px; }
+#panel h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .04em; opacity: .65; }
+#panel section { display: grid; gap: 6px; padding-top: 7px; border-top: 1px solid rgba(255, 255, 255, .16); }
+#panel dl { margin: 0; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 12px; }
+#panel dt { white-space: nowrap; }
+#panel dd { margin: 0; min-width: 0; display: flex; align-items: center; gap: 8px; }
+#panel dl.pn-stack { grid-template-columns: 1fr; gap: 3px; }
+#panel dl.pn-stack dt { font-size: 12px; opacity: .85; }
+#panel dd input[type=checkbox] { margin: 0; width: 18px; height: 18px; }
+#panel dd input[type=range] { flex: 1; min-width: 0; margin: 0; }
+#panel .pn-val { flex: none; width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
+#panel select { max-width: 100%; font: inherit; }
+#panel dd input:not([type=checkbox]):not([type=range]) { box-sizing: border-box; width: 100%; font: inherit; font-size: 16px; padding: 4px 6px; border-radius: 6px; border: 1px solid #445; background: #161a24; color: #eee; }   /* 16px: iOS が入力でページを拡大しない */
 #panel button { font: inherit; }
-#stats { font-size: 12px; opacity: .8; }
+#stats { margin: 2px 0 0; font-size: 12px; opacity: .8; }
 #geoLogBox { font-size: 12px; }
-#geoLog { margin: 4px 0 0; font-size: 10px; line-height: 1.4; white-space: pre-wrap; max-height: 30vh; overflow: auto; -webkit-user-select: text; user-select: text; }
+#geoLogBox summary { cursor: pointer; padding: 2px 0; }
+#geoLogEmpty { margin: 4px 0 0; opacity: .8; }
+#panel #geoLog { margin-top: 4px; align-items: start; gap: 3px 8px; font: 10px/1.4 ui-monospace, Menlo, monospace; -webkit-user-select: text; user-select: text; }   /* 項目 = 時刻、値 = 内容 */
+#panel #geoLog dt { opacity: .7; }
+#panel #geoLog dd { display: block; overflow-wrap: anywhere; }
 .fog-canvas { pointer-events: none; }
 
 #login {

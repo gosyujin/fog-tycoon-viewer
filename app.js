@@ -566,13 +566,13 @@ function restoreSettings() {
 }
 
 // ---------- UI ----------
-const setPanel = (open) => { $('panel').hidden = !open; $('gear').setAttribute('aria-expanded', open); };
+const setPanel = (open) => { $('panel').hidden = !open; $('ui').classList.toggle('open', open); $('gear').setAttribute('aria-expanded', open); };   // .open: 🕘・🏠 を隠し、他のボタンより手前に出す (style.css)
 $('gear').onclick = () => setPanel($('panel').hidden);
 map.on('click', () => setPanel(false));
 $('fog').onchange = (e) => { saveSettings(); e.target.checked ? fog.addTo(map) : map.removeLayer(fog); syncLegend(); };
 $('tracks').onchange = (e) => { saveSettings(); if (e.target.checked) { if (tracksStale) { drawTracks(); tracksStale = false; } tracksLayer.addTo(map); } else map.removeLayer(tracksLayer); };
-$('radius').oninput = (e) => { $('rv').textContent = e.target.value; saveSettings(); if ($('fog').checked) fog.redraw(); };
-$('density').oninput = (e) => { $('dv').textContent = e.target.value; saveSettings(); if ($('fog').checked) fog.redraw(); };
+$('radius').oninput = (e) => { $('rv').textContent = e.target.value; saveSettings(); if ($('fog').checked && map.hasLayer(fog)) fog.redraw(); };
+$('density').oninput = (e) => { $('dv').textContent = e.target.value; saveSettings(); if ($('fog').checked && map.hasLayer(fog)) fog.redraw(); };
 $('range').onchange = () => { saveSettings(); applyRange(); };
 $('basemap').onchange = (e) => { saveSettings(); setBasemap(e.target.value); };
 const syncLegend = () => { $('legend').hidden = !(mode === 'heat' && $('fog').checked); };
@@ -1556,11 +1556,30 @@ function geoResult(ok, code) {
   geoLog(`${geoSrc}: ${ok ? '取得' : '拒否'} ${((now - geoAskAt) / 1000).toFixed(1)}秒${geoBlur ? '・blur' : ''}${prev ? `・前回の取得から${((now - prev[0]) / 3600e3).toFixed(1)}時間` : ''}`, ok ? 'ok' : 'ng');
 }
 LS.set('fog_geo', null);   // 2026-12-03〜05 に使った「許可の控え」の残り
-$('geoLogBox').addEventListener('toggle', () => {
-  if (!$('geoLogBox').open) return;
-  const f = (t) => new Date(t).toLocaleString('ja-JP', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  $('geoLog').textContent = geoLogs().reverse().map(([t, m]) => `${f(t)} ${m}`).join('\n') || 'まだ記録がありません';
-});
+const geoFmt = (t) => new Date(t).toLocaleString('ja-JP', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const geoLogText = () => geoLogs().reverse().map(([t, m]) => `${geoFmt(t)} ${m}`).join('\n') || 'まだ記録がありません';   // 新しい順
+function geoLogRender() {   // 項目 (dt) = 時刻、値 (dd) = 内容
+  const logs = geoLogs().reverse();
+  $('geoLog').replaceChildren(...logs.flatMap(([t, m]) => {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = geoFmt(t); dd.textContent = m;
+    return [dt, dd];
+  }));
+  $('geoLogEmpty').hidden = logs.length > 0;
+}
+$('geoLogBox').addEventListener('toggle', () => { if ($('geoLogBox').open) geoLogRender(); });
+// コピー: どの版のいつの記録かが分かるよう、先頭に build と今の時刻を付ける
+$('geoLogCopy').onclick = async () => {
+  const text = `build ${window.BUILD_INFO ? BUILD_INFO.sha : '?'}・${geoFmt(Date.now())} 時点\n${geoLogText()}`;
+  try { await navigator.clipboard.writeText(text); toast('位置情報の記録をコピーしました', 2500); }
+  catch {   // クリップボードが使えないときは、記録を開いて選んだ状態にする (そのままコピーできる)
+    if ($('geoLogBox').open) geoLogRender();
+    else { $('geoLogBox').open = true; await new Promise((ok) => $('geoLogBox').addEventListener('toggle', ok, { once: true })); }   // 開くと上の toggle が描き直すので、それを待ってから選ぶ
+    const r = document.createRange(); r.selectNodeContents($('geoLog'));
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    toast('コピーできませんでした。選んだ状態にしたので、メニューからコピーしてください', 5000);
+  }
+};
 // 起動時の現在地合わせ: iOS は起動直後の1回取得が失敗しやすいので、連続測位 (watch) で最初の1点が取れるまで待つ。
 // 取れたら青い点を出し、現在地へ寄せて止める。待っている間に地図を動かしたら、寄せるのだけやめる (青い点は出す)。
 // INITIAL_LOCATE_MS 待っても取れなければ諦める。待っている間と諦めた理由は、左下 (build の右) に出す。

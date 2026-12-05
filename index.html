@@ -30,28 +30,64 @@
   <button id="recallBtn" class="fab" type="button" aria-pressed="false" aria-label="この辺りの履歴 (押してから地図をタップ)" hidden>🕘</button>
   <a id="homeBtn" class="fab" href="https://www.google.com/maps/dir/?api=1&amp;destination=" target="_blank" rel="noopener" aria-label="現在地から自宅への経路 (Google Maps)" hidden>🏠</a>
   <div id="panel" hidden>
-    <strong>Fog Tycoon</strong>
-    <div id="stats">読み込み中…</div>
-    <label><input type="checkbox" id="fog" checked> 霧</label>
-    <label><input type="checkbox" id="tracks"> 軌跡</label>
-    <label>霧の濃さ <input type="range" id="density" min="30" max="100" step="5" value="88"> <span id="dv">88</span>%</label>
-    <label>晴れ半径 <input type="range" id="radius" min="20" max="300" value="80"> <span id="rv">80</span>m</label>
-    <label>地図 <select id="basemap"></select></label>
-    <label>期間
-      <select id="range">
-        <option value="all">全期間</option>
-        <option value="365">直近1年</option>
-        <option value="30">直近30日</option>
-        <option value="7">直近7日</option>
-      </select>
-    </label>
-    <label>🏠 の行き先 <input id="homeDest" placeholder="住所 または 緯度,経度" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-    <button id="homeHere" type="button">今いる場所を 🏠 にする</button>
-    <label>同期先 <input type="url" id="syncurl" placeholder="https://mini.xxxx.ts.net" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-    <button id="syncFull" type="button">Dawarich と全件で同期</button>
-    <button id="reload" type="button">再読み込み</button>
-    <button id="logout" type="button">Dropbox の認可を解除</button>
-    <details id="geoLogBox"><summary>位置情報の記録</summary><pre id="geoLog"></pre></details>
+    <header>
+      <h2>Fog Tycoon</h2>
+      <p id="stats">読み込み中…</p>
+    </header>
+    <section aria-labelledby="pnView">
+      <h3 id="pnView">表示</h3>
+      <dl>
+        <dt><label for="fog">霧</label></dt>
+        <dd><input type="checkbox" id="fog" checked></dd>
+        <dt><label for="tracks">軌跡</label></dt>
+        <dd><input type="checkbox" id="tracks"></dd>
+        <dt><label for="density">霧の濃さ</label></dt>
+        <dd><input type="range" id="density" min="30" max="100" step="5" value="88"><span class="pn-val"><span id="dv">88</span>%</span></dd>
+        <dt><label for="radius">晴れ半径</label></dt>
+        <dd><input type="range" id="radius" min="20" max="300" value="80"><span class="pn-val"><span id="rv">80</span>m</span></dd>
+        <dt><label for="basemap">地図</label></dt>
+        <dd><select id="basemap"></select></dd>
+        <dt><label for="range">期間</label></dt>
+        <dd>
+          <select id="range">
+            <option value="all">全期間</option>
+            <option value="365">直近1年</option>
+            <option value="30">直近30日</option>
+            <option value="7">直近7日</option>
+          </select>
+        </dd>
+      </dl>
+    </section>
+    <section aria-labelledby="pnHome">
+      <h3 id="pnHome">🏠 の行き先</h3>
+      <dl class="pn-stack">
+        <dt><label for="homeDest">住所 または 緯度,経度</label></dt>
+        <dd><input id="homeDest" autocomplete="off" autocapitalize="off" spellcheck="false"></dd>
+      </dl>
+      <button id="homeHere" type="button">今いる場所を 🏠 にする</button>
+    </section>
+    <section aria-labelledby="pnSync">
+      <h3 id="pnSync">同期</h3>
+      <dl class="pn-stack">
+        <dt><label for="syncurl">同期先 (Mac の URL)</label></dt>
+        <dd><input type="url" id="syncurl" placeholder="https://mini.xxxx.ts.net" autocomplete="off" autocapitalize="off" spellcheck="false"></dd>
+      </dl>
+      <button id="syncFull" type="button">Dawarich と全件で同期</button>
+      <button id="reload" type="button">再読み込み</button>
+    </section>
+    <section aria-labelledby="pnAcct">
+      <h3 id="pnAcct">Dropbox</h3>
+      <button id="logout" type="button">認可を解除</button>
+    </section>
+    <section aria-labelledby="pnGeo">
+      <h3 id="pnGeo">位置情報の記録</h3>
+      <button id="geoLogCopy" type="button">コピー</button>
+      <details id="geoLogBox">
+        <summary>記録を見る</summary>
+        <p id="geoLogEmpty" hidden>まだ記録がありません</p>
+        <dl id="geoLog"></dl>
+      </details>
+    </section>
   </div>
 </div>
 
