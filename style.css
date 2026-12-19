@@ -215,6 +215,8 @@ body { font: 14px/1.4 system-ui, sans-serif; }
 #ciSheet.typing > #ciWhere, #ciSheet.typing > #ciNote { grid-column: auto; }
 
 /* 路線図 (電車・地下鉄・バス): 左上のオンオフ、選んだ路線の駅の吹き出し、画面下のカード */
+/* Leaflet の左上・右上の部品 (ズームの +/-) を、ステータスバーの下まで下げる。地図がステータスバーの下まで出る表示 (iPhone のアプリの中など) で、+ が隠れないように */
+.leaflet-top { top: env(safe-area-inset-top); }
 /* 左上 (ズームの右): 電車・地下鉄・バスのオンオフ。画面を覆いっぱなしだと見づらいので、すぐ切れるよう ⚙ の外に出した。オフの種別は薄く、点を灰色にする */
 #lineBar {
   position: absolute; z-index: 1000; top: calc(12px + env(safe-area-inset-top)); left: 54px;
