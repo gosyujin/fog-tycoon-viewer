@@ -7,6 +7,60 @@
 > 下は、進めると決めたときのための検討結果として残す。段階 1 に入るときは、位置情報に加えて「枠の中で Service Worker が動くか」も最初に確かめる
 > (アプリ内の Web 表示では、ドメインをアプリに登録しないと使えないはず。動かないと、圏外・弱電波への対応が枠の中で効かない)。
 
+## 2026-12-18: 再検討(実機ではまだ確かめていない)
+
+きっかけ: 位置情報(あいだが空いたとき)とコンパスの許可を聞かれるのが、ストレスになってきた。進めるかどうかは未決。
+
+前回から変わったこと:
+
+- **位置情報の許可を枠の側で返す公開の仕組みが、iOS 27 で入った**(前回「中身を読めていない」とした項目)。コンパスにも同じ仕組みがある(iOS 15 から)。
+- これで、下の「段階 1」の `navigator.geolocation` の置き換え(JS の差し込みと Swift からの位置の受け渡し)は要らなくなった。枠は公開ページを読み込み、聞かれたら「許可」と返すだけになる。`app.js` は変えない。
+- 手元の Xcode 27.2 の SDK に両方ある。実機は iPhone 18 Pro(iOS 27 以降)なので使える。
+
+```swift
+// 枠の要点 (WKUIDelegate)。シミュレータで動かしたもの
+func webView(_ w: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+             initiatedByFrame frame: WKFrameInfo,
+             decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {
+    decisionHandler(.grant)   // iOS 27 以降。Web 側のダイアログを出さない
+}
+func webView(_ w: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+             initiatedByFrame frame: WKFrameInfo,
+             decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {
+    decisionHandler(.grant)   // iOS 15 以降。「モーションと方向」を出さない
+}
+```
+
+シミュレータ(iPhone 18 Pro・iOS 27.2)で、公開ページを読み込む検証用の枠を動かした結果:
+
+| 見たこと | 上の2つを入れた枠 | 入れない枠(比較) |
+|---|---|---|
+| 位置情報 | ダイアログなしで 0.1 秒で取得 | 「"gosyujin.com" would like to use your current location」が出て止まる |
+| コンパスの許可 | ダイアログなしで `granted` | `denied` |
+| Service Worker | 動く(`sw.js` が有効、`fog-shell-v1` / `fog-tiles-v1` ができる) | 同じ |
+| 許可状態の問い合わせ | 起動のたびに `prompt`、1回取得すると `granted` | 使えない(エラー) |
+| `navigator.vibrate` | 無い | 無い |
+
+- Service Worker を動かす設定: `Info.plist` の `WKAppBoundDomains` に `gosyujin.com` を入れ、Web 表示部品の設定で `limitsNavigationsToAppBoundDomains = true` にする。
+- 枠は起動のたびに「許可」と返すので、Web 表示部品の「2回・24時間」の記憶には頼らない。アプリとしての許可(「アプリの使用中は許可」)は iOS が1回だけ聞く。
+
+実機で確かめること(シミュレータでは分からない):
+
+- 完全終了 → 翌日以降の起動で、◎ とコンパスのどちらもダイアログが出ないこと。
+- 枠の中で Dropbox の認可が通るか。枠の保存領域は PWA と別なので、認可は1回やり直しになる。上の設定だと登録したドメインにしか移動できないので、`dropbox.com` も登録する。通らなければ「認可コードを貼る方式」にする。
+- Google Maps へのリンク(経路・🏠)が外のアプリで開くこと(枠の側で外へ渡す処理が要る)。
+- 起動時の現在地合わせを戻すなら: 許可状態は起動のたびに `prompt` なので、枠の中では状態を見ずに取得する分岐を `app.js` に足す(枠の中なら聞かれない)。
+- 長押しの振動が要るなら、橋渡しを1つ足す。
+
+変わらないもの: 枠を1本使う、7日の期限と毎日の入れ直し(keyboard-tycoon の仕組みに足す)、反映は今までどおり push(同梱しないので)。
+
+### 2026-12-19: 枠を作った(インストールは未完)
+
+- ユーザーが進めると決め、別リポジトリ `../fog-tycoon-ios` に枠を作った。中身と未検証の一覧は、そちらの `docs/features.md` / `docs/technical-notes.md`。
+- **iPhone には入らなかった。** 無料の署名で入れられる3本が、healthcare-tycoon・documents-tycoon・keyboard-tycoon で埋まっていた(この文書の「keyboard-tycoon で1本使用中」は 12-05 時点の話)。「App ID は10個まで」とは別の上限で、数えるのは iPhone に入っているアプリの本数。
+- **同じ日に、HealthTycoon の「地図」のタブとして同居させ、iPhone に入れた**(ユーザーの判断。歩数や距離と、移動した地図は系統が近い)。枠のコードは `../healthcare-tycoon/App/Fog/`。Dropbox の認可は Web ページの中で持つので、同居先のアプリとは混ざらない。ヘルスケアのデータは、ページへ渡していない。単体版の `../fog-tycoon-ios` は、同居が実機で使えると分かるまで残す。
+- 作る途中で分かったこと: 枠の中では、画面を点けたままにする要求(Wake Lock)が拒否される。追跡(●)で使うので、枠の側で代わりをしている。上の「実機で確かめること」のうち、Dropbox の認可の画面が枠の中で開くことと、外へのリンクが Safari へ渡ることは、シミュレータで確かめた。起動時の現在地合わせは、枠の側で許可の状態を `granted` と答えるようにした(`app.js` の分岐は不要。答えが返るところまで確認。実際に現在地へ寄るかは、認可済みの実機で見る)。
+
 ## 結論(進める場合)
 
 - デベロッパーモードで入れられる枠(1台に3本。keyboard-tycoon で1本使用中)の2本目を、fog-tycoon-viewer に使う。
@@ -55,6 +109,8 @@
 ### 段階 1: 枠を作り、位置情報だけ Swift に移す
 
 目的は「毎回聞かれる」が消えることの確認。ここで消えなければ先へ進まない。
+
+> 2026-12-18: 下の `navigator.geolocation` の置き換えは要らなくなった(上の「再検討」)。iOS 27 より前の端末で動かすときだけ要る。
 
 - 枠は公開ページ(`https://gosyujin.com/fog-tycoon-viewer/`)をそのまま読み込む。`app.js` は変えない。
 - 枠が起動時に JS を差し込み、`navigator.geolocation` を置き換える。`app.js` と Leaflet(`map.locate`)は、置き換えたものをそのまま呼ぶ。
@@ -119,12 +175,12 @@ func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocatio
 
 ## 確かめていないこと
 
-- 橋渡しで位置情報のダイアログが実際に消えるか(段階 1 の目的そのもの)。
+- 位置情報とコンパスのダイアログが、実機で翌日以降も出ないか(段階 1 の目的そのもの。シミュレータでは消えた。上の「再検討」)。
 - 枠の中の画面で Dropbox のログインが通るか(段階 1)。通らなければ、段階 2 の「認可コードを貼る方式」を先に入れる。
-- コンパスの許可を枠の側で返せるか。
 - 同梱したページで Cache Storage と `crypto.subtle` が本当に使えないか。使えるなら段階 2 の作業が減る。
-- 位置情報の許可を枠の側で返す公開の仕組みがあるか。Apple の文書にそれらしい項目はあるが、中身を読めていない。あれば橋渡しの JS が要らなくなる。
 - 無料の署名で、背景での測位が使えるか。
+
+確かめ終えたこと(2026-12-18。シミュレータ): コンパスの許可を枠の側で返せる。位置情報の許可を枠の側で返す公開の仕組みがある。公開ページを読み込む枠の中で Service Worker が動く。
 
 ## 調べた根拠
 
@@ -133,4 +189,7 @@ func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocatio
 - 許可を聞かない条件(2回・24時間)と保存先(アプリ内の `Library/WebKit/GeolocationSitesV2.plist`): [WebKit のソース WKWebGeolocationPolicyDeciderIOS.mm](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/ios/WKWebGeolocationPolicyDeciderIOS.mm)
 - 位置情報のダイアログが二重に出る件と、`navigator.geolocation` を置き換える回避策: [Apple Developer Forums 129742](https://developer.apple.com/forums/thread/129742)
 - Dropbox の、戻り先を付けない認可: [Dropbox OAuth Guide](https://developers.dropbox.com/oauth-guide)
+- 位置情報の許可を枠の側で返す仕組み(iOS 27 から): [Apple: requestGeolocationPermissionFor](https://developer.apple.com/documentation/webkit/wkuidelegate/webview(_:requestgeolocationpermissionfor:initiatedbyframe:decisionhandler:))
+- コンパスの許可を枠の側で返す仕組み(iOS 15 から): [Apple: requestDeviceOrientationAndMotionPermissionFor](https://developer.apple.com/documentation/webkit/wkuidelegate/webview(_:requestdeviceorientationandmotionpermissionfor:initiatedbyframe:decisionhandler:))
+- 登録したドメインでだけ Service Worker と JS の差し込みを使える設定: [WebKit: App-Bound Domains](https://webkit.org/blog/10882/app-bound-domains/)
 - 独自の配信元では Service Worker が使えない件: [WebKit Bug 206741](https://bugs.webkit.org/show_bug.cgi?id=206741)
